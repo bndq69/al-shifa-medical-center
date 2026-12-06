@@ -1,7 +1,7 @@
 "use client";
 
-import { CheckCircle2, MessageCircle, RotateCcw, Banknote } from "lucide-react";
-import { CLINICS, DOCTORS } from "@/data/mockData";
+import { Banknote, CheckCircle2, MessageCircle, RotateCcw } from "lucide-react";
+import { CLINICS, DOCTORS } from "@/data/clinicData";
 import {
   buildWhatsAppBookingUrl,
   formatDateAr,
@@ -25,6 +25,7 @@ export function ConfirmationCard({
   const doctorName = doctor?.nameAr ?? "";
 
   const whatsappUrl = buildWhatsAppBookingUrl({
+    bookingCode: booking.bookingCode,
     clinicName,
     doctorName,
     dateISO: booking.dateISO,
@@ -35,6 +36,7 @@ export function ConfirmationCard({
   });
 
   const summaryRows = [
+    { label: "كود الحجز", value: booking.bookingCode, dir: "ltr" as const },
     { label: "العيادة", value: clinicName },
     { label: "الدكتور", value: doctorName },
     { label: "اليوم", value: formatDateAr(booking.dateISO) },

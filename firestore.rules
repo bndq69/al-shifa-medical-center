@@ -1,0 +1,285 @@
+// =============================================================================
+// Assumed Data Model — Al-Shifa Medical Center (مركز الشفاء الطبي)
+// =============================================================================
+//
+// Database: Standard Edition (default)
+//
+// Collection: public_slots/{slotId}
+// Document ID: "{doctorId}__{dateISO}__{timeSlot}"
+// Purpose: Publicly readable non-PII slot lock documents used by patients to
+//          view taken appointment times and enforce atomic double-booking
+//          prevention paired with bookings/{bookingId}.
+// Fields:
+//   - clinicId: string (required, immutable) — one of ['dental', 'dermatology', 'pediatrics', 'obgyn', 'orthopedics']
+//   - doctorId: string (required, immutable) — 2..40 chars
+//   - dateISO: string (required, immutable) — YYYY-MM-DD (^20[0-9]{2}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$)
+//   - timeSlot: string (required, immutable) — 24h HH:MM (^([01][0-9]|2[0-3]):[0-5][0-9]$)
+//   - bookingId: string (required, immutable) — 8..64 chars referencing bookings/{bookingId}
+//   - createdAt: timestamp (required, immutable) — must equal request.time
+//
+// Collection: bookings/{bookingId}
+// Document ID: 8..64 chars
+// Purpose: Staff-only patient appointment records containing PII.
+// Fields:
+//   - bookingCode: string (required, immutable) — ^SH-[A-Z0-9]{4,10}$
+//   - clinicId: string (required, staff may reschedule) — one of ['dental', 'dermatology', 'pediatrics', 'obgyn', 'orthopedics']
+//   - doctorId: string (required, staff may reschedule) — 2..40 chars
+//   - dateISO: string (required, staff may reschedule) — YYYY-MM-DD
+//   - timeSlot: string (required, staff may reschedule) — 24h HH:MM
+//   - slotDocId: string (required, staff may reschedule) — "{doctorId}__{dateISO}__{timeSlot}"
+//   - patientName: string (required, immutable) — trimmed size >= 2, raw size <= 80
+//   - phone: string (required, immutable) — Egyptian mobile ^01[0125][0-9]{8}$
+//   - visitType: string (required, immutable) — one of ['كشف جديد', 'متابعة']
+//   - status: string (required) — one of ['قيد الانتظار', 'مؤكد', 'ملغي']
+//   - source: string (required, immutable) — one of ['online', 'reception']
+//   - createdAt: timestamp (required, immutable) — must equal request.time on create
+//   - updatedAt: timestamp (required) — must equal request.time on create and update
+//
+// =============================================================================
+
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // =========================================================================
+    // Helper Functions
+    // =========================================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Reception staff authenticate using Email/Password accounts created by the
+    // clinic admin in Firebase Console. Public patients do not sign in.
+    function isStaff() {
+      return isAuthenticated()
+        && 'firebase' in request.auth.token
+        && request.auth.token.firebase is map
+        && 'sign_in_provider' in request.auth.token.firebase
+        && request.auth.token.firebase.sign_in_provider == 'password';
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function hasExactFields(fields) {
+      return hasOnlyAllowedFields(fields) && hasRequiredFields(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidClinicId(clinicId) {
+      return clinicId is string
+        && clinicId in ['dental', 'dermatology', 'pediatrics', 'obgyn', 'orthopedics'];
+    }
+
+    function isValidDoctorId(doctorId) {
+      return doctorId is string
+        && doctorId.size() >= 2
+        && doctorId.size() <= 40;
+    }
+
+    function isValidDateISO(dateISO) {
+      return dateISO is string
+        && dateISO.matches('^20[0-9]{2}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$');
+    }
+
+    function isValidTimeSlot(timeSlot) {
+      return timeSlot is string
+        && timeSlot.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$');
+    }
+
+    function computeSlotDocId(doctorId, dateISO, timeSlot) {
+      return doctorId + '__' + dateISO + '__' + timeSlot;
+    }
+
+    function isValidBookingId(bookingId) {
+      return bookingId is string
+        && bookingId.size() >= 8
+        && bookingId.size() <= 64;
+    }
+
+    // =========================================================================
+    // Domain Validators
+    // =========================================================================
+
+    function isValidPublicSlot(data, slotId) {
+      return hasExactFields([
+          'clinicId',
+          'doctorId',
+          'dateISO',
+          'timeSlot',
+          'bookingId',
+          'createdAt'
+        ])
+        && isValidClinicId(data.clinicId)
+        && isValidDoctorId(data.doctorId)
+        && isValidDateISO(data.dateISO)
+        && isValidTimeSlot(data.timeSlot)
+        && isValidBookingId(data.bookingId)
+        && data.createdAt is timestamp
+        && data.createdAt == request.time
+        && slotId == computeSlotDocId(data.doctorId, data.dateISO, data.timeSlot);
+    }
+
+    function bookingAfterMatchesSlot(bookingPath, data, slotId) {
+      let bookingAfter = getAfter(bookingPath);
+      return bookingAfter.data.slotDocId == slotId
+        && bookingAfter.data.clinicId == data.clinicId
+        && bookingAfter.data.doctorId == data.doctorId
+        && bookingAfter.data.dateISO == data.dateISO
+        && bookingAfter.data.timeSlot == data.timeSlot
+        && bookingAfter.data.status != 'ملغي';
+    }
+
+    function isPairedBookingAfterSlotCreate(data, slotId) {
+      let bookingPath = /databases/$(database)/documents/bookings/$(data.bookingId);
+      return (!exists(bookingPath) || isStaff())
+        && existsAfter(bookingPath)
+        && bookingAfterMatchesSlot(bookingPath, data, slotId);
+    }
+
+    function isValidBooking(data) {
+      return hasExactFields([
+          'bookingCode',
+          'clinicId',
+          'doctorId',
+          'dateISO',
+          'timeSlot',
+          'slotDocId',
+          'patientName',
+          'phone',
+          'visitType',
+          'status',
+          'source',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.bookingCode is string
+        && data.bookingCode.matches('^SH-[A-Z0-9]{4,10}$')
+        && isValidClinicId(data.clinicId)
+        && isValidDoctorId(data.doctorId)
+        && isValidDateISO(data.dateISO)
+        && isValidTimeSlot(data.timeSlot)
+        && data.slotDocId is string
+        && data.slotDocId == computeSlotDocId(data.doctorId, data.dateISO, data.timeSlot)
+        && data.patientName is string
+        && data.patientName.trim().size() >= 2
+        && data.patientName.size() <= 80
+        && data.phone is string
+        && data.phone.matches('^01[0125][0-9]{8}$')
+        && data.visitType is string
+        && data.visitType in ['كشف جديد', 'متابعة']
+        && data.status is string
+        && data.status in ['قيد الانتظار', 'مؤكد', 'ملغي']
+        && data.source is string
+        && data.source in ['online', 'reception']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function slotAfterMatchesBooking(slotPath, data, bookingId) {
+      let slotAfter = getAfter(slotPath);
+      return slotAfter.data.bookingId == bookingId
+        && slotAfter.data.clinicId == data.clinicId
+        && slotAfter.data.doctorId == data.doctorId
+        && slotAfter.data.dateISO == data.dateISO
+        && slotAfter.data.timeSlot == data.timeSlot;
+    }
+
+    function isValidBookingCreateRoleFields(data) {
+      return (isStaff()
+          && data.status in ['قيد الانتظار', 'مؤكد']
+          && data.source in ['online', 'reception'])
+        || (!isStaff()
+          && data.status == 'قيد الانتظار'
+          && data.source == 'online');
+    }
+
+    function isValidBookingCancel(data, oldData) {
+      return data.status == 'ملغي'
+        && areImmutableFieldsUnchanged([
+            'clinicId',
+            'doctorId',
+            'dateISO',
+            'timeSlot',
+            'slotDocId'
+          ])
+        && !existsAfter(/databases/$(database)/documents/public_slots/$(oldData.slotDocId));
+    }
+
+    function isValidBookingActiveUpdate(data, oldData, bookingId) {
+      let newSlotPath = /databases/$(database)/documents/public_slots/$(data.slotDocId);
+      let oldSlotPath = /databases/$(database)/documents/public_slots/$(oldData.slotDocId);
+      return data.status in ['قيد الانتظار', 'مؤكد']
+        && existsAfter(newSlotPath)
+        && slotAfterMatchesBooking(newSlotPath, data, bookingId)
+        && (data.slotDocId == oldData.slotDocId || !existsAfter(oldSlotPath));
+    }
+
+    // =========================================================================
+    // Collection Rules
+    // =========================================================================
+
+    // Non-PII public slot locks for double-booking prevention and availability UI
+    match /public_slots/{slotId} {
+      allow read: if true;
+
+      allow create: if isValidPublicSlot(request.resource.data, slotId)
+        && isPairedBookingAfterSlotCreate(request.resource.data, slotId);
+
+      allow update: if false;
+
+      allow delete: if isStaff();
+    }
+
+    // Staff-only patient booking records containing PII
+    match /bookings/{bookingId} {
+      allow read: if isStaff();
+
+      allow create: if isValidBookingId(bookingId)
+        && isValidBooking(request.resource.data)
+        && request.resource.data.createdAt == request.time
+        && isValidBookingCreateRoleFields(request.resource.data)
+        && !exists(/databases/$(database)/documents/public_slots/$(request.resource.data.slotDocId))
+        && existsAfter(/databases/$(database)/documents/public_slots/$(request.resource.data.slotDocId))
+        && slotAfterMatchesBooking(
+             /databases/$(database)/documents/public_slots/$(request.resource.data.slotDocId),
+             request.resource.data,
+             bookingId
+           );
+
+      allow update: if isStaff()
+        && isValidBookingId(bookingId)
+        && isValidBooking(request.resource.data)
+        && areImmutableFieldsUnchanged([
+             'bookingCode',
+             'createdAt',
+             'source',
+             'patientName',
+             'phone',
+             'visitType'
+           ])
+        && (
+             isValidBookingCancel(request.resource.data, resource.data)
+             || isValidBookingActiveUpdate(request.resource.data, resource.data, bookingId)
+           );
+
+      allow delete: if false;
+    }
+
+    // Default deny for all other paths and subcollections
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

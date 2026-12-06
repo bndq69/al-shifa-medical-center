@@ -1,10 +1,9 @@
 import {
   ANY_DOCTOR_ID,
   DOCTORS,
-  RECEPTION_WHATSAPP_NUMBER,
-  formatLocalDateISO,
-} from "@/data/mockData";
-import { Booking, ClinicId, DayOption, Doctor } from "@/types/booking";
+  getReceptionWhatsAppNumber,
+} from "@/data/clinicData";
+import { BookingStatus, ClinicId, DayOption, Doctor } from "@/types/booking";
 
 const ARABIC_DAYS: Record<number, string> = {
   0: "الأحد",
@@ -31,6 +30,87 @@ const ARABIC_MONTHS: string[] = [
   "ديسمبر",
 ];
 
+export interface SlotOccupation {
+  doctorId: string;
+  dateISO: string;
+  timeSlot: string;
+  status?: BookingStatus;
+}
+
+export interface CairoNow {
+  dateISO: string;
+  minutesOfDay: number;
+}
+
+export function getCairoNow(referenceDate: Date = new Date()): CairoNow {
+  const formatter = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Africa/Cairo",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  });
+
+  const parts = formatter.formatToParts(referenceDate);
+  const getPart = (type: Intl.DateTimeFormatPartTypes) =>
+    parts.find((p) => p.type === type)?.value ?? "00";
+
+  const year = getPart("year");
+  const month = getPart("month");
+  const day = getPart("day");
+  const rawHour = Number(getPart("hour"));
+  const hour = rawHour === 24 ? 0 : rawHour;
+  const minute = Number(getPart("minute"));
+
+  return {
+    dateISO: `${year}-${month}-${day}`,
+    minutesOfDay: hour * 60 + minute,
+  };
+}
+
+export function formatLocalDateISO(date: Date): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+export function parseISODate(dateISO: string): Date {
+  const [y, m, d] = dateISO.split("-").map(Number);
+  return new Date(y, m - 1, d);
+}
+
+export function isSlotInPast(
+  dateISO: string,
+  timeSlot: string,
+  cairoNow: CairoNow = getCairoNow()
+): boolean {
+  if (dateISO < cairoNow.dateISO) return true;
+  if (dateISO > cairoNow.dateISO) return false;
+  const [hStr, mStr] = timeSlot.split(":");
+  const slotMinutes = Number(hStr) * 60 + Number(mStr);
+  return slotMinutes <= cairoNow.minutesOfDay;
+}
+
+export function makeSlotDocId(
+  doctorId: string,
+  dateISO: string,
+  timeSlot: string
+): string {
+  return `${doctorId}__${dateISO}__${timeSlot}`;
+}
+
+export function generateBookingCode(): string {
+  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  let code = "";
+  for (let i = 0; i < 6; i++) {
+    code += chars[Math.floor(Math.random() * chars.length)];
+  }
+  return `SH-${code}`;
+}
+
 export function formatWorkingDaysAr(workingDays: number[]): string {
   const order = [6, 0, 1, 2, 3, 4];
   return order
@@ -40,8 +120,8 @@ export function formatWorkingDaysAr(workingDays: number[]): string {
 }
 
 export function formatDateAr(dateISO: string): string {
-  const [y, m, d] = dateISO.split("-").map(Number);
-  const date = new Date(y, m - 1, d);
+  const [, m, d] = dateISO.split("-").map(Number);
+  const date = parseISODate(dateISO);
   const dayName = ARABIC_DAYS[date.getDay()];
   const monthName = ARABIC_MONTHS[m - 1];
   return `${dayName}، ${d} ${monthName}`;
@@ -50,10 +130,10 @@ export function formatDateAr(dateISO: string): string {
 export function getUpcomingWorkingDays(
   clinicId: ClinicId,
   doctorId: string,
-  baseDate: Date | null,
+  todayISO: string | null,
   maxDays = 7
 ): DayOption[] {
-  if (!baseDate) return [];
+  if (!todayISO) return [];
   const clinicDoctors = DOCTORS.filter((d) => d.clinicId === clinicId);
   const allowedDays = new Set<number>();
 
@@ -66,9 +146,8 @@ export function getUpcomingWorkingDays(
     selected?.workingDays.forEach((day) => allowedDays.add(day));
   }
 
-  const todayISO = formatLocalDateISO(baseDate);
   const options: DayOption[] = [];
-  const cursor = new Date(baseDate);
+  const cursor = parseISODate(todayISO);
 
   for (let i = 0; i < 21 && options.length < maxDays; i++) {
     const dayOfWeek = cursor.getDay();
@@ -81,7 +160,9 @@ export function getUpcomingWorkingDays(
       options.push({
         dateISO,
         dayNameAr,
-        labelAr: isToday ? `اليوم (${dayNameAr} ${dayNum} ${monthAr})` : `${dayNameAr}، ${dayNum} ${monthAr}`,
+        labelAr: isToday
+          ? `اليوم (${dayNameAr} ${dayNum} ${monthAr})`
+          : `${dayNameAr}، ${dayNum} ${monthAr}`,
         isToday,
       });
     }
@@ -118,43 +199,59 @@ export function formatTimeSlotAr(timeSlot: string): string {
 }
 
 export function isDoctorBooked(
-  bookings: Booking[],
+  occupiedSlots: SlotOccupation[],
   doctorId: string,
   dateISO: string,
   timeSlot: string
 ): boolean {
-  return bookings.some(
-    (b) =>
-      b.doctorId === doctorId &&
-      b.dateISO === dateISO &&
-      b.timeSlot === timeSlot &&
-      b.status !== "ملغي"
+  return occupiedSlots.some(
+    (s) =>
+      s.doctorId === doctorId &&
+      s.dateISO === dateISO &&
+      s.timeSlot === timeSlot &&
+      s.status !== "ملغي"
+  );
+}
+
+export function getCandidateDoctorsForSlot(
+  occupiedSlots: SlotOccupation[],
+  clinicId: ClinicId,
+  doctorId: string,
+  dateISO: string,
+  timeSlot: string
+): Doctor[] {
+  const dayOfWeek = parseISODate(dateISO).getDay();
+  if (dayOfWeek === 5) return [];
+
+  if (doctorId !== ANY_DOCTOR_ID) {
+    const doc = DOCTORS.find((item) => item.id === doctorId);
+    if (!doc || !doc.workingDays.includes(dayOfWeek)) return [];
+    return isDoctorBooked(occupiedSlots, doc.id, dateISO, timeSlot) ? [] : [doc];
+  }
+
+  return DOCTORS.filter(
+    (doc) =>
+      doc.clinicId === clinicId &&
+      doc.workingDays.includes(dayOfWeek) &&
+      !isDoctorBooked(occupiedSlots, doc.id, dateISO, timeSlot)
   );
 }
 
 export function getAvailableDoctorForSlot(
-  bookings: Booking[],
+  occupiedSlots: SlotOccupation[],
   clinicId: ClinicId,
   doctorId: string,
   dateISO: string,
   timeSlot: string
 ): Doctor | null {
-  const [y, m, d] = dateISO.split("-").map(Number);
-  const dayOfWeek = new Date(y, m - 1, d).getDay();
-  if (dayOfWeek === 5) return null;
-
-  if (doctorId !== ANY_DOCTOR_ID) {
-    const doc = DOCTORS.find((item) => item.id === doctorId);
-    if (!doc || !doc.workingDays.includes(dayOfWeek)) return null;
-    return isDoctorBooked(bookings, doc.id, dateISO, timeSlot) ? null : doc;
-  }
-
-  const candidates = DOCTORS.filter(
-    (doc) => doc.clinicId === clinicId && doc.workingDays.includes(dayOfWeek)
-  );
   return (
-    candidates.find((doc) => !isDoctorBooked(bookings, doc.id, dateISO, timeSlot)) ??
-    null
+    getCandidateDoctorsForSlot(
+      occupiedSlots,
+      clinicId,
+      doctorId,
+      dateISO,
+      timeSlot
+    )[0] ?? null
   );
 }
 
@@ -170,6 +267,7 @@ export function validateEgyptianMobile(phone: string): string | null {
 }
 
 export function buildWhatsAppBookingUrl(params: {
+  bookingCode: string;
   clinicName: string;
   doctorName: string;
   dateISO: string;
@@ -180,6 +278,7 @@ export function buildWhatsAppBookingUrl(params: {
 }): string {
   const message = [
     "السلام عليكم، أرغب في تأكيد حجز موعد في مركز الشفاء الطبي:",
+    `• كود الحجز: ${params.bookingCode}`,
     `• العيادة: ${params.clinicName}`,
     `• الدكتور: ${params.doctorName}`,
     `• اليوم: ${formatDateAr(params.dateISO)}`,
@@ -189,10 +288,13 @@ export function buildWhatsAppBookingUrl(params: {
     `• نوع الزيارة: ${params.visitType}`,
   ].join("\n");
 
-  return `https://wa.me/${RECEPTION_WHATSAPP_NUMBER}?text=${encodeURIComponent(message)}`;
+  return `https://wa.me/${getReceptionWhatsAppNumber()}?text=${encodeURIComponent(
+    message
+  )}`;
 }
 
 export function buildWhatsAppReminderUrl(params: {
+  bookingCode: string;
   clinicName: string;
   doctorName: string;
   dateISO: string;
@@ -204,12 +306,15 @@ export function buildWhatsAppReminderUrl(params: {
     ? `2${params.patientPhone}`
     : params.patientPhone;
   const message = [
-    `مرحبًا ${params.patientName}، تذكير بموعدك اليوم في مركز الشفاء الطبي (بورسعيد - حي الشرق):`,
+    `مرحبًا ${params.patientName}، تذكير بموعدك في مركز الشفاء الطبي (بورسعيد - حي الشرق):`,
+    `• كود الحجز: ${params.bookingCode}`,
     `• العيادة: ${params.clinicName}`,
     `• الدكتور: ${params.doctorName}`,
     `• الموعد: ${formatTimeSlotAr(params.timeSlot)} (${formatDateAr(params.dateISO)})`,
     "في انتظار تشريفكم.",
   ].join("\n");
 
-  return `https://wa.me/${internationalPhone}?text=${encodeURIComponent(message)}`;
+  return `https://wa.me/${internationalPhone}?text=${encodeURIComponent(
+    message
+  )}`;
 }

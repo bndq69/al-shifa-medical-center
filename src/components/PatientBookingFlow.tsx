@@ -1,8 +1,8 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import { useIsClient } from "@/lib/useIsClient";
+import { useEffect, useMemo, useState } from "react";
 import {
+  AlertCircle,
   Baby,
   Bone,
   Calendar,
@@ -10,32 +10,41 @@ import {
   ChevronRight,
   Clock,
   HeartPulse,
+  Loader2,
   Smile,
   Sparkles,
   Stethoscope,
   UserCheck,
   Users,
 } from "lucide-react";
-import { ANY_DOCTOR_ID, CLINICS, DOCTORS } from "@/data/mockData";
+import { ANY_DOCTOR_ID, CLINICS, DOCTORS } from "@/data/clinicData";
 import {
   formatTimeSlotAr,
   formatWorkingDaysAr,
   generateTimeSlots,
   getAvailableDoctorForSlot,
+  getCairoNow,
   getUpcomingWorkingDays,
+  isSlotInPast,
   validateEgyptianMobile,
 } from "@/lib/bookingUtils";
+import {
+  SlotUnavailableError,
+  createBookingWithSlotLock,
+  subscribePublicSlots,
+} from "@/lib/firebase/bookings";
+import { useIsClient } from "@/lib/useIsClient";
 import {
   Booking,
   Clinic,
   ClinicIconName,
   ClinicId,
+  PublicSlot,
   VisitType,
 } from "@/types/booking";
 
 interface PatientBookingFlowProps {
-  bookings: Booking[];
-  onCreateBooking: (booking: Booking) => void;
+  onBookingCreated: (booking: Booking) => void;
 }
 
 const STEP_LABELS = [
@@ -68,8 +77,7 @@ function ClinicIcon({
 }
 
 export function PatientBookingFlow({
-  bookings,
-  onCreateBooking,
+  onBookingCreated,
 }: PatientBookingFlowProps) {
   const [step, setStep] = useState<number>(1);
   const [clinicId, setClinicId] = useState<ClinicId | null>(null);
@@ -81,7 +89,54 @@ export function PatientBookingFlow({
   const [phone, setPhone] = useState("");
   const [visitType, setVisitType] = useState<VisitType>("كشف جديد");
   const [formError, setFormError] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const [slotsState, setSlotsState] = useState<{
+    clinicId: ClinicId | null;
+    slots: PublicSlot[];
+    error: string | null;
+  }>({
+    clinicId: null,
+    slots: [],
+    error: null,
+  });
+
   const isClient = useIsClient();
+  const cairoNow = useMemo(
+    () => (isClient ? getCairoNow() : null),
+    [isClient]
+  );
+
+  useEffect(() => {
+    if (!clinicId || !cairoNow) return;
+    const activeClinicId = clinicId;
+
+    const unsubscribe = subscribePublicSlots(
+      activeClinicId,
+      cairoNow.dateISO,
+      (slots) => {
+        setSlotsState({ clinicId: activeClinicId, slots, error: null });
+      },
+      () => {
+        setSlotsState({
+          clinicId: activeClinicId,
+          slots: [],
+          error:
+            "تعذر تحميل المواعيد المتاحة حاليًا. يرجى التحقق من اتصال الإنترنت.",
+        });
+      }
+    );
+
+    return () => unsubscribe();
+  }, [clinicId, cairoNow]);
+
+  const occupiedSlots = useMemo(
+    () => (slotsState.clinicId === clinicId ? slotsState.slots : []),
+    [slotsState, clinicId]
+  );
+  const slotsLoading = Boolean(clinicId && slotsState.clinicId !== clinicId);
+  const slotsError =
+    slotsState.clinicId === clinicId ? slotsState.error : null;
 
   const selectedClinic: Clinic | undefined = useMemo(
     () => CLINICS.find((c) => c.id === clinicId),
@@ -94,14 +149,21 @@ export function PatientBookingFlow({
   );
 
   const dayOptions = useMemo(() => {
-    if (!clinicId || !doctorId || !isClient) return [];
-    return getUpcomingWorkingDays(clinicId, doctorId, new Date(), 7);
-  }, [clinicId, doctorId, isClient]);
+    if (!clinicId || !doctorId || !cairoNow) return [];
+    return getUpcomingWorkingDays(clinicId, doctorId, cairoNow.dateISO, 7);
+  }, [clinicId, doctorId, cairoNow]);
 
   const timeSlots = useMemo(() => {
     if (!selectedClinic) return [];
     return generateTimeSlots(selectedClinic.durationMinutes);
   }, [selectedClinic]);
+
+  const currentCairo = isClient ? getCairoNow() : null;
+
+  const visibleSlots = useMemo(() => {
+    if (!dateISO || !currentCairo) return [];
+    return timeSlots.filter((slot) => !isSlotInPast(dateISO, slot, currentCairo));
+  }, [dateISO, timeSlots, currentCairo]);
 
   const handleSelectClinic = (id: ClinicId) => {
     setClinicId(id);
@@ -133,13 +195,13 @@ export function PatientBookingFlow({
     setStep(5);
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!clinicId || !doctorId || !dateISO || !timeSlot) return;
+    if (!clinicId || !doctorId || !dateISO || !timeSlot || isSubmitting) return;
 
     const trimmedName = patientName.trim();
-    if (trimmedName.length < 2) {
-      setFormError("يرجى إدخال اسم المريض أو الطفل (حرفين على الأقل).");
+    if (trimmedName.length < 2 || trimmedName.length > 80) {
+      setFormError("يرجى إدخال اسم المريض أو الطفل (من حرفين إلى 80 حرفًا).");
       return;
     }
 
@@ -149,38 +211,35 @@ export function PatientBookingFlow({
       return;
     }
 
-    const assignedDoctor = getAvailableDoctorForSlot(
-      bookings,
-      clinicId,
-      doctorId,
-      dateISO,
-      timeSlot
-    );
+    setIsSubmitting(true);
+    setFormError(null);
 
-    if (!assignedDoctor) {
-      setFormError(
-        "عذرًا، تم حجز هذا الموعد للتو. يرجى اختيار وقت آخر."
-      );
-      setStep(4);
-      setTimeSlot(null);
-      return;
+    try {
+      const booking = await createBookingWithSlotLock({
+        clinicId,
+        doctorId,
+        dateISO,
+        timeSlot,
+        patientName: trimmedName,
+        phone,
+        visitType,
+        source: "online",
+        occupiedSlots,
+      });
+      onBookingCreated(booking);
+    } catch (err) {
+      if (err instanceof SlotUnavailableError) {
+        setFormError(err.message);
+        setTimeSlot(null);
+        setStep(4);
+      } else {
+        setFormError(
+          "حدث خطأ أثناء تسجيل الحجز. يرجى المحاولة مرة أخرى بعد قليل."
+        );
+      }
+    } finally {
+      setIsSubmitting(false);
     }
-
-    const cleanedPhone = phone.trim().replace(/[\s-]/g, "");
-    const newBooking: Booking = {
-      id: `bk-${Date.now()}`,
-      clinicId,
-      doctorId: assignedDoctor.id,
-      dateISO,
-      timeSlot,
-      patientName: trimmedName,
-      phone: cleanedPhone,
-      visitType,
-      status: "قيد الانتظار",
-      createdAt: new Date().toISOString(),
-    };
-
-    onCreateBooking(newBooking);
   };
 
   return (
@@ -192,7 +251,7 @@ export function PatientBookingFlow({
             const stepNum = idx + 1;
             const isCurrent = step === stepNum;
             const isCompleted = step > stepNum;
-            const canJump = isCompleted;
+            const canJump = isCompleted && !isSubmitting;
 
             return (
               <button
@@ -440,50 +499,85 @@ export function PatientBookingFlow({
           </div>
 
           {formError && (
-            <div className="mt-3 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700">
-              {formError}
+            <div
+              role="alert"
+              className="mt-3 flex items-center gap-2 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700"
+            >
+              <AlertCircle className="h-4 w-4 shrink-0" />
+              <span>{formError}</span>
             </div>
           )}
 
-          <div className="mt-4 grid grid-cols-3 gap-2 sm:grid-cols-4">
-            {timeSlots.map((slot) => {
-              const availableDoc = getAvailableDoctorForSlot(
-                bookings,
-                clinicId,
-                doctorId,
-                dateISO,
-                slot
-              );
-              const isBooked = !availableDoc;
-              const isSelected = timeSlot === slot;
+          {slotsError && (
+            <div
+              role="alert"
+              className="mt-3 flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs font-medium text-amber-800"
+            >
+              <AlertCircle className="h-4 w-4 shrink-0" />
+              <span>{slotsError}</span>
+            </div>
+          )}
 
-              return (
-                <button
-                  key={slot}
-                  type="button"
-                  disabled={isBooked}
-                  onClick={() => handleSelectTime(slot)}
-                  className={`flex min-h-[46px] flex-col items-center justify-center rounded-xl border px-2 py-2 text-xs font-semibold transition-all ${
-                    isBooked
-                      ? "cursor-not-allowed border-slate-100 bg-slate-100 text-slate-400 line-through"
-                      : isSelected
-                      ? "border-[#2E7D6B] bg-[#2E7D6B] text-white"
-                      : "border-slate-200 bg-white text-slate-800 hover:border-[#2E7D6B] hover:bg-[#E8F5F1]"
-                  }`}
-                >
-                  <span className="inline-flex items-center gap-1">
-                    <Clock className="h-3 w-3 shrink-0" />
-                    {formatTimeSlotAr(slot)}
-                  </span>
-                  {isBooked && (
-                    <span className="mt-0.5 text-[10px] no-underline">
-                      محجوز
+          {slotsLoading ? (
+            <div className="mt-6 flex items-center justify-center gap-2 py-8 text-sm text-slate-500">
+              <Loader2 className="h-5 w-5 animate-spin text-[#2E7D6B]" />
+              <span>جاري تحميل المواعيد المتاحة...</span>
+            </div>
+          ) : visibleSlots.length === 0 ? (
+            <div className="mt-4 rounded-xl border border-dashed border-slate-200 bg-slate-50 p-6 text-center">
+              <p className="text-sm font-medium text-slate-700">
+                انتهت مواعيد العمل المتاحة لهذا اليوم.
+              </p>
+              <button
+                type="button"
+                onClick={() => setStep(3)}
+                className="mt-3 inline-flex items-center gap-1.5 rounded-xl bg-[#2E7D6B] px-4 py-2 text-xs font-semibold text-white hover:bg-[#246355]"
+              >
+                <Calendar className="h-4 w-4" />
+                اختر يومًا آخر
+              </button>
+            </div>
+          ) : (
+            <div className="mt-4 grid grid-cols-3 gap-2 sm:grid-cols-4">
+              {visibleSlots.map((slot) => {
+                const availableDoc = getAvailableDoctorForSlot(
+                  occupiedSlots,
+                  clinicId,
+                  doctorId,
+                  dateISO,
+                  slot
+                );
+                const isBooked = !availableDoc;
+                const isSelected = timeSlot === slot;
+
+                return (
+                  <button
+                    key={slot}
+                    type="button"
+                    disabled={isBooked}
+                    onClick={() => handleSelectTime(slot)}
+                    className={`flex min-h-[46px] flex-col items-center justify-center rounded-xl border px-2 py-2 text-xs font-semibold transition-all ${
+                      isBooked
+                        ? "cursor-not-allowed border-slate-100 bg-slate-100 text-slate-400 line-through"
+                        : isSelected
+                        ? "border-[#2E7D6B] bg-[#2E7D6B] text-white"
+                        : "border-slate-200 bg-white text-slate-800 hover:border-[#2E7D6B] hover:bg-[#E8F5F1]"
+                    }`}
+                  >
+                    <span className="inline-flex items-center gap-1">
+                      <Clock className="h-3 w-3 shrink-0" />
+                      {formatTimeSlotAr(slot)}
                     </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
+                    {isBooked && (
+                      <span className="mt-0.5 text-[10px] no-underline">
+                        محجوز
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
       )}
 
@@ -501,8 +595,9 @@ export function PatientBookingFlow({
             </div>
             <button
               type="button"
+              disabled={isSubmitting}
               onClick={() => setStep(4)}
-              className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50"
+              className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50 disabled:opacity-50"
             >
               <ChevronRight className="h-3.5 w-3.5" />
               رجوع
@@ -521,6 +616,7 @@ export function PatientBookingFlow({
                 id="patient-name"
                 type="text"
                 required
+                maxLength={80}
                 value={patientName}
                 onChange={(e) => {
                   setPatientName(e.target.value);
@@ -589,18 +685,29 @@ export function PatientBookingFlow({
             {formError && (
               <div
                 role="alert"
-                className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700 sm:text-sm"
+                className="flex items-center gap-2 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700 sm:text-sm"
               >
-                {formError}
+                <AlertCircle className="h-4 w-4 shrink-0" />
+                <span>{formError}</span>
               </div>
             )}
 
             <button
               type="submit"
-              className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-[#2E7D6B] px-4 py-3 text-sm font-bold text-white transition-colors hover:bg-[#246355]"
+              disabled={isSubmitting}
+              className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-[#2E7D6B] px-4 py-3 text-sm font-bold text-white transition-colors hover:bg-[#246355] disabled:cursor-not-allowed disabled:opacity-70"
             >
-              <UserCheck className="h-5 w-5" />
-              <span>تأكيد الحجز</span>
+              {isSubmitting ? (
+                <>
+                  <Loader2 className="h-5 w-5 animate-spin" />
+                  <span>جاري تأكيد الحجز...</span>
+                </>
+              ) : (
+                <>
+                  <UserCheck className="h-5 w-5" />
+                  <span>تأكيد الحجز</span>
+                </>
+              )}
             </button>
           </div>
         </form>

@@ -32,18 +32,34 @@ export type VisitType = "كشف جديد" | "متابعة";
 
 export type BookingStatus = "قيد الانتظار" | "مؤكد" | "ملغي";
 
+export type BookingSource = "online" | "reception";
+
+export interface PublicSlot {
+  id: string;
+  clinicId: ClinicId;
+  doctorId: string;
+  dateISO: string;
+  /** 24h format "HH:MM" */
+  timeSlot: string;
+  bookingId: string;
+}
+
 export interface Booking {
   id: string;
+  bookingCode: string;
   clinicId: ClinicId;
   doctorId: string;
   dateISO: string;
   /** 24h format "HH:MM" for reliable chronological sorting */
   timeSlot: string;
+  slotDocId: string;
   patientName: string;
   phone: string;
   visitType: VisitType;
   status: BookingStatus;
+  source: BookingSource;
   createdAt: string;
+  updatedAt: string;
 }
 
 export interface DayOption {
