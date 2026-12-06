@@ -1,36 +1,97 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# مركز الشفاء الطبي — نظام حجز المواعيد ولوحة الاستقبال
 
-## Getting Started
+تطبيق ويب عربي بالكامل (**RTL**) ومتوافق مع الموبايل لحجز مواعيد الكشف في **مركز الشفاء الطبي (بورسعيد - حي الشرق)**، مع لوحة استقبال لمتابعة جدول المواعيد اليومي.
 
-First, run the development server:
+> **حالة المشروع الحالية:** نموذج أولي (Prototype) جاهز للتشغيل والعرض ببيانات تجريبية داخل المتصفح (`mockData.ts`). حزم وملفات تهيئة Supabase مضافة وجاهزة للربط في المرحلة القادمة (تفاصيل خطة الإنتاج بالأسفل).
+
+---
+
+## المميزات الحالية
+
+- **واجهة حجز للمرضى من 5 خطوات:**
+  1. اختيار العيادة (أسنان، جلدية، أطفال، نساء وتوليد، عظام) بمدة كشف 20 أو 30 دقيقة حسب التخصص.
+  2. اختيار الطبيب أو خيار «أي دكتور متاح».
+  3. اختيار اليوم المتاح حسب أيام عمل الطبيب (من السبت إلى الخميس، الجمعة إجازة).
+  4. اختيار الموعد المتاح من 10:00 صباحًا حتى 10:00 مساءً.
+  5. إدخال بيانات المريض الأساسية فقط (الاسم، رقم الموبايل المصري مع التحقق، ونوع الزيارة: كشف جديد / متابعة).
+- **تأكيد عبر واتساب:** شاشة تأكيد تتضمن ملخص الحجز وزرًا لفتح واتساب برسالة تأكيد جاهزة للاستقبال.
+- **لوحة الاستقبال:** عرض جدول المواعيد مرتبًا زمنيًا، مع التصفية حسب العيادة والدكتور، وتغيير الحالة (تأكيد / إلغاء)، وإرسال تذكير واتساب للمريض.
+
+---
+
+## التقنيات المستخدمة
+
+- **Next.js 16** (App Router) & **React 19**
+- **TypeScript**
+- **Tailwind CSS v4**
+- **Lucide React**
+- **Supabase SSR / JS** (`@supabase/ssr`, `@supabase/supabase-js` — مهيأة للربط)
+
+---
+
+## التشغيل محليًا
+
+تأكد من وجود **Node.js 20+** ثم نفّذ الأوامر التالية داخل مجلد `web`:
+
+```bash
+npm install
+```
+
+انسخ ملف متغيرات البيئة النموذجي عند الحاجة لربط Supabase:
+
+```bash
+cp .env.example .env.local
+```
+
+شغّل خادم التطوير:
 
 ```bash
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+ثم افتح [http://localhost:3000](http://localhost:3000).
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+### أوامر التحقق والبناء
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+```bash
+npm run lint    # فحص ESLint
+npm run build   # بناء نسخة الإنتاج والتحقق من TypeScript
+```
 
-## Learn More
+---
 
-To learn more about Next.js, take a look at the following resources:
+## هيكل المشروع
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+```text
+src/
+├── app/
+│   ├── globals.css
+│   ├── layout.tsx
+│   └── page.tsx
+├── components/
+│   ├── ConfirmationCard.tsx
+│   ├── Header.tsx
+│   ├── PatientBookingFlow.tsx
+│   └── ReceptionDashboard.tsx
+├── data/
+│   └── mockData.ts
+├── lib/
+│   ├── bookingUtils.ts
+│   ├── useIsClient.ts
+│   └── supabase/
+│       ├── client.ts
+│       └── server.ts
+└── types/
+    └── booking.ts
+```
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+---
 
-## Deploy on Vercel
+## خارطة الطريق للتحويل لخدمة حقيقية (Production)
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+- [ ] إنشاء جداول قاعدة البيانات في Supabase (`clinics`, `doctors`, `bookings`) مع فهرس فريد لمنع حجزين في نفس الموعد.
+- [ ] تفعيل سياسات الأمان (**RLS**) لحماية بيانات المرضى من الظهور للعامة.
+- [ ] نقل لوحة الاستقبال إلى مسار محمي بتسجيل دخول للموظفين (Supabase Auth).
+- [ ] استبعاد الأوقات التي انتهى وقتها في اليوم الحالي بتوقيت القاهرة (`Africa/Cairo`).
+- [ ] إضافة الحجز اليدوي من الاستقبال (Walk-in / الهاتف) وإمكانية تعديل الموعد.
+- [ ] استبدال رقم واتساب وبيانات الأطباء التجريبية في `mockData.ts` بالبيانات الفعلية للمركز.
