@@ -11,6 +11,7 @@ import {
   Clock,
   HeartPulse,
   Loader2,
+  Pencil,
   Smile,
   Sparkles,
   Stethoscope,
@@ -19,6 +20,7 @@ import {
 } from "lucide-react";
 import { ANY_DOCTOR_ID, CLINICS, DOCTORS } from "@/data/clinicData";
 import {
+  formatDateAr,
   formatTimeSlotAr,
   formatWorkingDaysAr,
   generateTimeSlots,
@@ -143,6 +145,14 @@ export function PatientBookingFlow({
     [clinicId]
   );
 
+  const selectedDoctor = useMemo(
+    () =>
+      doctorId && doctorId !== ANY_DOCTOR_ID
+        ? DOCTORS.find((d) => d.id === doctorId)
+        : undefined,
+    [doctorId]
+  );
+
   const clinicDoctors = useMemo(
     () => (clinicId ? DOCTORS.filter((d) => d.clinicId === clinicId) : []),
     [clinicId]
@@ -164,6 +174,13 @@ export function PatientBookingFlow({
     if (!dateISO || !currentCairo) return [];
     return timeSlots.filter((slot) => !isSlotInPast(dateISO, slot, currentCairo));
   }, [dateISO, timeSlots, currentCairo]);
+
+  const selectedFeeEgp = useMemo(() => {
+    if (!selectedClinic) return null;
+    return visitType === "كشف جديد"
+      ? selectedClinic.consultationFeeEgp
+      : selectedClinic.followUpFeeEgp;
+  }, [selectedClinic, visitType]);
 
   const handleSelectClinic = (id: ClinicId) => {
     setClinicId(id);
@@ -242,6 +259,11 @@ export function PatientBookingFlow({
     }
   };
 
+  const doctorLabel =
+    doctorId === ANY_DOCTOR_ID
+      ? "أي دكتور متاح"
+      : (selectedDoctor?.nameAr ?? "");
+
   return (
     <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs sm:p-6">
       {/* Progress indicator */}
@@ -295,6 +317,25 @@ export function PatientBookingFlow({
             style={{ width: `${(step / 5) * 100}%` }}
           />
         </div>
+
+        {/* Selected-so-far breadcrumb pills on intermediate steps */}
+        {step > 1 && step < 5 && selectedClinic && (
+          <div className="mt-3 flex flex-wrap items-center gap-1.5 text-[11px]">
+            <span className="rounded-full bg-[#E8F5F1] px-2.5 py-1 font-semibold text-[#2E7D6B]">
+              {selectedClinic.nameAr}
+            </span>
+            {step > 2 && doctorLabel && (
+              <span className="rounded-full bg-slate-100 px-2.5 py-1 font-medium text-slate-700">
+                {doctorLabel}
+              </span>
+            )}
+            {step > 3 && dateISO && (
+              <span className="rounded-full bg-slate-100 px-2.5 py-1 font-medium text-slate-700">
+                {formatDateAr(dateISO)}
+              </span>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Step 1: Select Clinic */}
@@ -304,7 +345,7 @@ export function PatientBookingFlow({
             1. اختر العيادة
           </h2>
           <p className="mt-0.5 text-xs text-slate-500 sm:text-sm">
-            اختر التخصص الطبي المطلوب لعرض الأطباء المتاحين
+            اختر التخصص الطبي المطلوب لعرض الأطباء المتاحين والأسعار
           </p>
 
           <div className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-3">
@@ -315,7 +356,7 @@ export function PatientBookingFlow({
                   key={clinic.id}
                   type="button"
                   onClick={() => handleSelectClinic(clinic.id)}
-                  className={`flex min-h-[96px] flex-col items-center justify-center gap-2 rounded-xl border p-3.5 text-center transition-all ${
+                  className={`flex min-h-[112px] flex-col items-center justify-center gap-2 rounded-xl border p-3.5 text-center transition-all ${
                     isSelected
                       ? "border-[#2E7D6B] bg-[#E8F5F1] text-[#2E7D6B]"
                       : "border-slate-200 bg-white text-slate-800 hover:border-[#2E7D6B]/50 hover:bg-[#E8F5F1]/40"
@@ -332,8 +373,8 @@ export function PatientBookingFlow({
                   </div>
                   <div>
                     <div className="text-sm font-bold">{clinic.nameAr}</div>
-                    <div className="text-[11px] text-slate-500">
-                      مدة الكشف {clinic.durationMinutes} د
+                    <div className="mt-0.5 text-[11px] text-slate-500">
+                      الكشف {clinic.consultationFeeEgp} ج.م • {clinic.durationMinutes} د
                     </div>
                   </div>
                 </button>
@@ -358,9 +399,9 @@ export function PatientBookingFlow({
             <button
               type="button"
               onClick={() => setStep(1)}
-              className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50"
+              className="inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-xl border border-slate-200 px-3.5 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50"
             >
-              <ChevronRight className="h-3.5 w-3.5" />
+              <ChevronRight className="h-4 w-4" />
               رجوع
             </button>
           </div>
@@ -375,15 +416,15 @@ export function PatientBookingFlow({
                   : "border-slate-200 bg-white hover:border-[#2E7D6B]/50 hover:bg-[#E8F5F1]/30"
               }`}
             >
-              <div className="flex items-center gap-3">
+              <div className="flex items-center gap-3.5">
                 <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#E8F5F1] text-[#2E7D6B]">
                   <Users className="h-5 w-5" />
                 </div>
-                <div>
+                <div className="space-y-0.5">
                   <div className="text-sm font-bold text-slate-900">
                     أي دكتور متاح
                   </div>
-                  <div className="text-xs text-slate-500">
+                  <div className="text-xs leading-relaxed text-slate-500">
                     اختيار تلقائي لأول طبيب متاح في الموعد المناسب لك
                   </div>
                 </div>
@@ -404,18 +445,18 @@ export function PatientBookingFlow({
                       : "border-slate-200 bg-white hover:border-[#2E7D6B]/50 hover:bg-[#E8F5F1]/30"
                   }`}
                 >
-                  <div className="flex items-center gap-3">
+                  <div className="flex items-start gap-3.5 sm:items-center">
                     <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-slate-100 text-[#2E7D6B]">
                       <Stethoscope className="h-5 w-5" />
                     </div>
-                    <div>
+                    <div className="space-y-0.5">
                       <div className="text-sm font-bold text-slate-900">
                         {doc.nameAr}
                       </div>
-                      <div className="text-xs text-slate-500">
+                      <div className="text-xs leading-relaxed text-slate-500">
                         {doc.specialtyAr}
                       </div>
-                      <div className="mt-1 text-[11px] font-medium text-[#2E7D6B]">
+                      <div className="pt-0.5 text-[11px] font-medium leading-relaxed text-[#2E7D6B]">
                         أيام العمل: {formatWorkingDaysAr(doc.workingDays)}
                       </div>
                     </div>
@@ -443,9 +484,9 @@ export function PatientBookingFlow({
             <button
               type="button"
               onClick={() => setStep(2)}
-              className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50"
+              className="inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-xl border border-slate-200 px-3.5 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50"
             >
-              <ChevronRight className="h-3.5 w-3.5" />
+              <ChevronRight className="h-4 w-4" />
               رجوع
             </button>
           </div>
@@ -491,9 +532,9 @@ export function PatientBookingFlow({
             <button
               type="button"
               onClick={() => setStep(3)}
-              className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50"
+              className="inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-xl border border-slate-200 px-3.5 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50"
             >
-              <ChevronRight className="h-3.5 w-3.5" />
+              <ChevronRight className="h-4 w-4" />
               رجوع
             </button>
           </div>
@@ -531,7 +572,7 @@ export function PatientBookingFlow({
               <button
                 type="button"
                 onClick={() => setStep(3)}
-                className="mt-3 inline-flex items-center gap-1.5 rounded-xl bg-[#2E7D6B] px-4 py-2 text-xs font-semibold text-white hover:bg-[#246355]"
+                className="mt-3 inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-[#2E7D6B] px-4 py-2 text-xs font-semibold text-white hover:bg-[#246355]"
               >
                 <Calendar className="h-4 w-4" />
                 اختر يومًا آخر
@@ -582,12 +623,12 @@ export function PatientBookingFlow({
       )}
 
       {/* Step 5: Patient Details Form */}
-      {step === 5 && (
+      {step === 5 && selectedClinic && dateISO && timeSlot && (
         <form onSubmit={handleSubmit} noValidate>
           <div className="flex items-center justify-between gap-2">
             <div>
               <h2 className="text-base font-bold text-slate-900 sm:text-lg">
-                5. بيانات المريض
+                5. مراجعة الموعد وبيانات المريض
               </h2>
               <p className="mt-0.5 text-xs text-slate-500 sm:text-sm">
                 بيانات أساسية لتأكيد الحجز فقط (بدون أي تفاصيل طبية)
@@ -597,11 +638,61 @@ export function PatientBookingFlow({
               type="button"
               disabled={isSubmitting}
               onClick={() => setStep(4)}
-              className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50 disabled:opacity-50"
+              className="inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-xl border border-slate-200 px-3.5 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-50"
             >
-              <ChevronRight className="h-3.5 w-3.5" />
+              <ChevronRight className="h-4 w-4" />
               رجوع
             </button>
+          </div>
+
+          {/* Booking Summary Card before confirmation */}
+          <div className="mt-4 rounded-xl border border-[#2E7D6B]/25 bg-[#E8F5F1]/55 p-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-bold text-[#2E7D6B]">
+                ملخص الموعد المختار
+              </span>
+              <button
+                type="button"
+                disabled={isSubmitting}
+                onClick={() => setStep(1)}
+                className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#2E7D6B] hover:underline disabled:opacity-50"
+              >
+                <Pencil className="h-3 w-3" />
+                تغيير
+              </button>
+            </div>
+            <div className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1.5 text-xs text-slate-700 sm:grid-cols-4">
+              <div>
+                <span className="text-slate-500">العيادة: </span>
+                <span className="font-bold text-slate-900">
+                  {selectedClinic.nameAr}
+                </span>
+              </div>
+              <div>
+                <span className="text-slate-500">الدكتور: </span>
+                <span className="font-bold text-slate-900">{doctorLabel}</span>
+              </div>
+              <div>
+                <span className="text-slate-500">اليوم: </span>
+                <span className="font-bold text-slate-900">
+                  {formatDateAr(dateISO)}
+                </span>
+              </div>
+              <div>
+                <span className="text-slate-500">الموعد: </span>
+                <span className="font-bold text-[#2E7D6B]">
+                  {formatTimeSlotAr(timeSlot)}
+                </span>
+              </div>
+            </div>
+            {selectedFeeEgp !== null && (
+              <div className="mt-2 border-t border-[#2E7D6B]/15 pt-2 text-xs text-slate-700">
+                الرسوم المستحقة بالمركز (نقدي):{" "}
+                <span className="font-bold text-[#2E7D6B]">
+                  {selectedFeeEgp} جنيه مصري
+                </span>
+              </div>
+            )}
           </div>
 
           <div className="mt-4 space-y-4">
@@ -649,6 +740,9 @@ export function PatientBookingFlow({
                 placeholder="01012345678"
                 className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-left text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#2E7D6B] focus:outline-none focus:ring-2 focus:ring-[#2E7D6B]/20"
               />
+              <p className="mt-1 text-[11px] text-slate-500">
+                رقم موبايل مصري من 11 رقمًا (يبدأ بـ 010 أو 011 أو 012 أو 015)
+              </p>
             </div>
 
             <div>
@@ -658,10 +752,14 @@ export function PatientBookingFlow({
               <div className="grid grid-cols-2 gap-2.5">
                 {(["كشف جديد", "متابعة"] as VisitType[]).map((type) => {
                   const active = visitType === type;
+                  const fee =
+                    type === "كشف جديد"
+                      ? selectedClinic.consultationFeeEgp
+                      : selectedClinic.followUpFeeEgp;
                   return (
                     <label
                       key={type}
-                      className={`flex min-h-[44px] cursor-pointer items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-sm font-semibold transition-all ${
+                      className={`flex min-h-[48px] cursor-pointer flex-col items-center justify-center rounded-xl border px-3 py-2 text-center transition-all ${
                         active
                           ? "border-[#2E7D6B] bg-[#E8F5F1] text-[#2E7D6B]"
                           : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
@@ -675,7 +773,8 @@ export function PatientBookingFlow({
                         onChange={() => setVisitType(type)}
                         className="sr-only"
                       />
-                      <span>{type}</span>
+                      <span className="text-sm font-semibold">{type}</span>
+                      <span className="text-[11px] opacity-80">{fee} ج.م</span>
                     </label>
                   );
                 })}

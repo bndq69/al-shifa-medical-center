@@ -1,9 +1,16 @@
 "use client";
 
-import { Banknote, CheckCircle2, MessageCircle, RotateCcw } from "lucide-react";
+import {
+  Banknote,
+  CalendarClock,
+  CheckCircle2,
+  MessageCircle,
+  RotateCcw,
+} from "lucide-react";
 import { CLINICS, DOCTORS } from "@/data/clinicData";
 import {
   buildWhatsAppBookingUrl,
+  buildWhatsAppCancelOrChangeUrl,
   formatDateAr,
   formatTimeSlotAr,
 } from "@/lib/bookingUtils";
@@ -23,6 +30,11 @@ export function ConfirmationCard({
 
   const clinicName = clinic?.nameAr ?? "";
   const doctorName = doctor?.nameAr ?? "";
+  const visitFee = clinic
+    ? booking.visitType === "كشف جديد"
+      ? clinic.consultationFeeEgp
+      : clinic.followUpFeeEgp
+    : null;
 
   const whatsappUrl = buildWhatsAppBookingUrl({
     bookingCode: booking.bookingCode,
@@ -35,6 +47,8 @@ export function ConfirmationCard({
     visitType: booking.visitType,
   });
 
+  const cancelOrChangeUrl = buildWhatsAppCancelOrChangeUrl(booking.bookingCode);
+
   const summaryRows = [
     { label: "كود الحجز", value: booking.bookingCode, dir: "ltr" as const },
     { label: "العيادة", value: clinicName },
@@ -43,7 +57,12 @@ export function ConfirmationCard({
     { label: "الموعد", value: formatTimeSlotAr(booking.timeSlot) },
     { label: "اسم المريض", value: booking.patientName },
     { label: "رقم الموبايل", value: booking.phone, dir: "ltr" as const },
-    { label: "نوع الزيارة", value: booking.visitType },
+    {
+      label: "نوع الزيارة",
+      value: visitFee
+        ? `${booking.visitType} (${visitFee} ج.م)`
+        : booking.visitType,
+    },
   ];
 
   return (
@@ -56,7 +75,7 @@ export function ConfirmationCard({
           تم تسجيل طلب الحجز بنجاح
         </h2>
         <p className="mt-1 text-sm text-slate-600">
-          تم حجز الموعد مؤقتًا. يرجى إرسال رسالة التأكيد عبر واتساب للاستقبال.
+          احتفظ بكود الحجز الموضح بالأسفل، وأرسل رسالة التأكيد عبر واتساب للاستقبال.
         </p>
       </div>
 
@@ -69,7 +88,7 @@ export function ConfirmationCard({
             <dt className="text-slate-500">{row.label}</dt>
             <dd
               dir={row.dir}
-              className="font-semibold text-slate-900 text-left sm:text-right"
+              className="text-left font-semibold text-slate-900 sm:text-right"
             >
               {row.value}
             </dd>
@@ -79,7 +98,11 @@ export function ConfirmationCard({
 
       <div className="mt-4 flex items-center gap-2 rounded-xl bg-[#E8F5F1] px-3.5 py-2.5 text-xs font-medium text-[#2E7D6B] sm:text-sm">
         <Banknote className="h-4 w-4 shrink-0" />
-        <span>الدفع نقدي في المركز عند الحضور.</span>
+        <span>
+          {visitFee
+            ? `الرسوم: ${visitFee} جنيه مصري (الدفع نقدي في المركز عند الحضور).`
+            : "الدفع نقدي في المركز عند الحضور."}
+        </span>
       </div>
 
       <div className="mt-5 flex flex-col gap-2.5 sm:flex-row">
@@ -101,6 +124,18 @@ export function ConfirmationCard({
           <RotateCcw className="h-4 w-4 shrink-0" />
           <span>حجز موعد آخر</span>
         </button>
+      </div>
+
+      <div className="mt-4 border-t border-slate-100 pt-3 text-center">
+        <a
+          href={cancelOrChangeUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex min-h-[40px] items-center justify-center gap-1.5 text-xs font-medium text-slate-500 underline-offset-4 transition-colors hover:text-[#2E7D6B] hover:underline"
+        >
+          <CalendarClock className="h-3.5 w-3.5" />
+          <span>تحتاج تعديل أو إلغاء هذا الموعد؟ تواصل مع الاستقبال بكود الحجز</span>
+        </a>
       </div>
     </section>
   );

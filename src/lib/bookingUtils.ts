@@ -318,3 +318,20 @@ export function buildWhatsAppReminderUrl(params: {
     message
   )}`;
 }
+
+export function buildWhatsAppInquiryUrl(): string {
+  const message =
+    "السلام عليكم، لدي استفسار بخصوص مواعيد العيادات في مركز الشفاء الطبي.";
+  return `https://wa.me/${getReceptionWhatsAppNumber()}?text=${encodeURIComponent(
+    message
+  )}`;
+}
+
+export function buildWhatsAppCancelOrChangeUrl(bookingCode?: string): string {
+  const message = bookingCode
+    ? `السلام عليكم، أرغب في تعديل أو إلغاء الحجز رقم ${bookingCode} في مركز الشفاء الطبي.`
+    : "السلام عليكم، أرغب في تعديل أو إلغاء موعد محجوز في مركز الشفاء الطبي.\n• كود الحجز: ";
+  return `https://wa.me/${getReceptionWhatsAppNumber()}?text=${encodeURIComponent(
+    message
+  )}`;
+}

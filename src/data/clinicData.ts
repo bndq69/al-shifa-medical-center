@@ -2,6 +2,13 @@ import { Clinic, Doctor } from "@/types/booking";
 
 export const ANY_DOCTOR_ID = "any";
 
+export const CLINIC_LOCATION = {
+  cityAr: "بورسعيد - حي الشرق",
+  mapsUrl: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
+    "مركز الشفاء الطبي حي الشرق بورسعيد"
+  )}`,
+};
+
 export function getReceptionWhatsAppNumber(): string {
   const raw = process.env.NEXT_PUBLIC_RECEPTION_WHATSAPP_NUMBER ?? "201000000000";
   const cleaned = raw.replace(/[^\d]/g, "");
@@ -9,11 +16,46 @@ export function getReceptionWhatsAppNumber(): string {
 }
 
 export const CLINICS: Clinic[] = [
-  { id: "dental", nameAr: "أسنان", durationMinutes: 20, iconName: "smile" },
-  { id: "dermatology", nameAr: "جلدية", durationMinutes: 20, iconName: "sparkles" },
-  { id: "pediatrics", nameAr: "أطفال", durationMinutes: 30, iconName: "baby" },
-  { id: "obgyn", nameAr: "نساء وتوليد", durationMinutes: 30, iconName: "heart-pulse" },
-  { id: "orthopedics", nameAr: "عظام", durationMinutes: 30, iconName: "bone" },
+  {
+    id: "dental",
+    nameAr: "أسنان",
+    durationMinutes: 20,
+    iconName: "smile",
+    consultationFeeEgp: 250,
+    followUpFeeEgp: 150,
+  },
+  {
+    id: "dermatology",
+    nameAr: "جلدية",
+    durationMinutes: 20,
+    iconName: "sparkles",
+    consultationFeeEgp: 250,
+    followUpFeeEgp: 150,
+  },
+  {
+    id: "pediatrics",
+    nameAr: "أطفال",
+    durationMinutes: 30,
+    iconName: "baby",
+    consultationFeeEgp: 300,
+    followUpFeeEgp: 150,
+  },
+  {
+    id: "obgyn",
+    nameAr: "نساء وتوليد",
+    durationMinutes: 30,
+    iconName: "heart-pulse",
+    consultationFeeEgp: 300,
+    followUpFeeEgp: 150,
+  },
+  {
+    id: "orthopedics",
+    nameAr: "عظام",
+    durationMinutes: 30,
+    iconName: "bone",
+    consultationFeeEgp: 300,
+    followUpFeeEgp: 150,
+  },
 ];
 
 export const DOCTORS: Doctor[] = [

@@ -10,7 +10,15 @@ const cairo = Cairo({
 
 export const metadata: Metadata = {
   title: "مركز الشفاء الطبي | حجز المواعيد",
-  description: "حجز المواعيد ولوحة الاستقبال - مركز الشفاء الطبي، بورسعيد - حي الشرق",
+  description:
+    "احجز موعد الكشف أونلاين في عيادات مركز الشفاء الطبي — بورسعيد، حي الشرق (أسنان، جلدية، أطفال، نساء وتوليد، عظام).",
+  openGraph: {
+    title: "مركز الشفاء الطبي | حجز المواعيد",
+    description:
+      "حجز مواعيد الكشف بسهولة في مركز الشفاء الطبي — بورسعيد، حي الشرق.",
+    locale: "ar_EG",
+    type: "website",
+  },
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

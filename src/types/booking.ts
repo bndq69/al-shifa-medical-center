@@ -17,6 +17,8 @@ export interface Clinic {
   nameAr: string;
   durationMinutes: 20 | 30;
   iconName: ClinicIconName;
+  consultationFeeEgp: number;
+  followUpFeeEgp: number;
 }
 
 export interface Doctor {
